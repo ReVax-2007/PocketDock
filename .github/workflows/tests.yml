@@ -1,0 +1,30 @@
+name: Tests
+
+# macOS minutes count 10x against a private repo's free allowance, so this runs only for
+# main and pull requests, and a newer push cancels an older run of the same branch.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          xcode-select -p
+          swift --version
+
+      - name: Run tests
+        run: scripts/test.sh
+
+      - name: Build the app bundle
+        run: scripts/build-app.sh release
