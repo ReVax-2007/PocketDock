@@ -391,7 +391,10 @@ final class DockBarController {
         if state.openTileID != nil, !isPopoverOpen() { state.openTileID = nil }
         let mouse = NSEvent.mouseLocation
         followPointer(mouse)
-        let inBar = barRect()?.contains(mouse) ?? false
+        // Cheap check first: this runs on every pointer move anywhere on screen, and the layout
+        // maths in barRect() is only needed when the pointer is near the dock's window.
+        let nearDock = panel?.frame.insetBy(dx: -8, dy: -8).contains(mouse) ?? false
+        let inBar = nearDock && (barRect()?.contains(mouse) ?? false)
         // The panel is larger than the bar (room for labels and magnification). Outside the bar it
         // ignores the mouse so clicks reach popovers and windows underneath.
         panel?.ignoresMouseEvents = !(revealed && (inBar || dragging))

@@ -902,3 +902,45 @@ struct SmartFolderTests {
         #expect(PopoverViewModel(folderID: folder.id, store: store).isReadOnly)
     }
 }
+
+struct BackgroundLoadingTests {
+    private func makeFolder() throws -> (dir: URL, file: URL) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pinned-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data().write(to: dir.appendingPathComponent("report.pdf"))
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("note-\(UUID().uuidString).txt")
+        try Data().write(to: file)
+        return (dir, file)
+    }
+
+    @Test func pinnedTilesAreClassifiedAndPreviewed() throws {
+        let (dir, file) = try makeFolder()
+        let missing = URL(fileURLWithPath: "/tmp/gone-\(UUID().uuidString)")
+        let tiles = DockBarModel.otherTiles([(dir, StackPreferences(display: .preview)), (file, StackPreferences()), (missing, StackPreferences())])
+        #expect(tiles.count == 2) // the missing one is dropped
+        #expect(tiles[0].kind == .stack(dir) && tiles[0].preview?.items.map(\.name) == ["report.pdf"])
+        #expect(tiles[1].kind == .file(file))
+    }
+
+    @Test func loadFoldersSkipsFilesAndRunsOffMain() async throws {
+        let (dir, file) = try makeFolder()
+        let folders = await StackLoader.loadFolders([(dir, StackPreferences()), (file, StackPreferences())])
+        #expect(folders.count == 1 && folders[0].items.map(\.name) == ["report.pdf"])
+        let loaded = await StackLoader.load(dir, prefs: StackPreferences())
+        #expect(loaded.id == StackLoader.stableID(for: dir))
+    }
+}
+
+struct OthersReloadTests {
+    @Test func rereadFolderCountsAsUnchanged() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("again-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data().write(to: dir.appendingPathComponent("a.txt"))
+        let entries = [(dir, StackPreferences(display: .preview))]
+        let first = DockBarModel.otherTiles(entries), second = DockBarModel.otherTiles(entries)
+        #expect(first != second) // item IDs differ on every read…
+        #expect(DockBarModel.sameContent(first, second)) // …but nothing visible changed, so no reload loop
+        try Data().write(to: dir.appendingPathComponent("b.txt"))
+        #expect(!DockBarModel.sameContent(first, DockBarModel.otherTiles(entries)))
+    }
+}

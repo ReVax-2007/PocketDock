@@ -48,6 +48,21 @@ enum StackLoader {
         return folder
     }
 
+    /// Off the main thread: listing a large or cloud-backed folder (OneDrive, iCloud Drive) can take
+    /// a while, and must never freeze the dock or the popover.
+    static func load(_ directory: URL, prefs: StackPreferences) async -> DockFolder {
+        await Task.detached(priority: .userInitiated) { folder(for: directory, prefs: prefs) }.value
+    }
+
+    /// The pinned folders among `entries` (files are skipped), each loaded off the main thread.
+    static func loadFolders(_ entries: [(URL, StackPreferences)]) async -> [DockFolder] {
+        await Task.detached(priority: .userInitiated) {
+            entries.compactMap { url, prefs in
+                (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true ? folder(for: url, prefs: prefs) : nil
+            }
+        }.value
+    }
+
     /// The same directory always maps to the same ID, so clicking its tile again closes it.
     static func stableID(for directory: URL) -> UUID {
         let digest = Array(SHA256.hash(data: Data(directory.standardizedFileURL.path.utf8)))
