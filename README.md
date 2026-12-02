@@ -14,19 +14,25 @@ scripts/test.sh               # runs the test suite
 
 Installing to `/Applications` lets Spotlight (⌘Space) find PocketDock and lets Launch at Login work. Opening it from Spotlight, Finder or Launchpad shows the folder editor; Dock-folder clicks and login launches stay in the menu bar.
 
-## Releasing to other Macs
+## Continuous integration and releases
 
-Builds are signed ad hoc with the hardened runtime, which is enough on this Mac. To give PocketDock to
-someone else without Gatekeeper warnings, it needs a Developer ID certificate (Apple Developer Program)
-and notarization:
+GitHub Actions (`.github/workflows/`):
 
-```bash
-xcrun notarytool store-credentials pocketdock-notary   # once; prompts for your Apple credentials
-DEVELOPER_ID="Developer ID Application: Your Name (TEAMID)" NOTARY_PROFILE=pocketdock-notary scripts/release.sh
-```
+- **Tests** run `scripts/test.sh` and build the app on every push to `main` and every pull request.
+- **Release** publishes a GitHub Release when you push a version tag:
 
-`scripts/release.sh` signs, submits to Apple, staples the ticket and writes `build/PocketDock-<version>.zip`.
-There is no auto-update; install new versions by hand.
+  ```bash
+  git tag v1.0.0 && git push origin v1.0.0
+  ```
+
+  It tests, builds with that version, zips the app with a SHA-256 checksum, and attaches both to the
+  release. Pull requests that change the release pipeline get a dry run with nothing published.
+- **Dependabot** checks monthly for updates to the actions the workflows use.
+
+Releases are unsigned (ad hoc) until you add Developer ID secrets to the repository; the release
+workflow then signs and notarizes automatically. The secrets are listed at the top of
+`.github/workflows/release.yml`. To sign and notarize locally instead, use `scripts/release.sh`
+(instructions inside). Unsigned downloads need right-click › Open the first time.
 
 ## How a Dock folder works
 

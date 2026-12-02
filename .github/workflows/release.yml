@@ -1,0 +1,114 @@
+name: Release
+
+# Push a version tag (git tag v1.2.0 && git push origin v1.2.0) to build, test and publish a
+# GitHub Release with the zipped app. Pull requests that change the release pipeline get a
+# dry run: same build, uploaded as a workflow artifact, nothing published.
+#
+# Unsigned by default (ad hoc). Add these repository secrets to sign with Developer ID and
+# notarize automatically:
+#   DEVELOPER_ID_CERT_P12       base64 of the "Developer ID Application" .p12 export
+#   DEVELOPER_ID_CERT_PASSWORD  password of that .p12
+#   DEVELOPER_ID                certificate name, "Developer ID Application: Name (TEAMID)"
+#   NOTARY_KEY_P8               base64 of an App Store Connect API key (.p8)
+#   NOTARY_KEY_ID, NOTARY_ISSUER_ID
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/build-app.sh
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      SIGNED: ${{ secrets.DEVELOPER_ID_CERT_P12 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          else
+            echo "VERSION=0.0.0-pr${{ github.event.pull_request.number }}" >> "$GITHUB_ENV"
+          fi
+          echo "BUILD_NUMBER=${{ github.run_number }}" >> "$GITHUB_ENV"
+
+      - name: Run tests
+        run: scripts/test.sh
+
+      - name: Import Developer ID certificate
+        if: env.SIGNED == 'true'
+        env:
+          CERT_P12: ${{ secrets.DEVELOPER_ID_CERT_P12 }}
+          CERT_PASSWORD: ${{ secrets.DEVELOPER_ID_CERT_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
+          echo "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+
+      - name: Build the app
+        env:
+          DEVELOPER_ID: ${{ secrets.DEVELOPER_ID }}
+        run: |
+          if [ "$SIGNED" = "true" ]; then export SIGN_IDENTITY="$DEVELOPER_ID"; fi
+          scripts/build-app.sh release
+          /usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" build/PocketDock.app/Contents/Info.plist
+
+      - name: Notarize and staple
+        if: env.SIGNED == 'true'
+        env:
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          echo "$NOTARY_KEY_P8" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+          ditto -c -k --keepParent build/PocketDock.app "$RUNNER_TEMP/notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --key "$RUNNER_TEMP/notary.p8" \
+            --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" --wait
+          xcrun stapler staple build/PocketDock.app
+          rm "$RUNNER_TEMP/notary.p8"
+
+      - name: Package
+        run: |
+          ZIP="build/PocketDock-$VERSION.zip"
+          ditto -c -k --keepParent build/PocketDock.app "$ZIP"
+          (cd build && shasum -a 256 "PocketDock-$VERSION.zip" > "PocketDock-$VERSION.zip.sha256")
+          echo "ZIP=$ZIP" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PocketDock-${{ env.VERSION }}
+          path: |
+            ${{ env.ZIP }}
+            ${{ env.ZIP }}.sha256
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$SIGNED" = "true" ]; then
+            NOTE="Signed with Developer ID and notarized by Apple."
+          else
+            NOTE="This build isn't notarized. The first time, right-click PocketDock.app and choose Open, or run: xattr -dr com.apple.quarantine /Applications/PocketDock.app"
+          fi
+          gh release create "$GITHUB_REF_NAME" "$ZIP" "$ZIP.sha256" \
+            --title "PocketDock $VERSION" --notes "$NOTE" --generate-notes
