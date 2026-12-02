@@ -1,0 +1,7 @@
+# SwiftPM build output
+.build/
+.swiftpm/
+# scripts/build-app.sh output
+build/
+# macOS
+.DS_Store
