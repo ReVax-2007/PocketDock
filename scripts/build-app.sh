@@ -15,6 +15,11 @@ cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp "$BIN/PocketDock" "$BIN/FolderLauncher" "$APP/Contents/MacOS/"
 "$BIN/PocketDock" --write-app-icon "$APP/Contents/Resources/AppIcon.icns"
 
+# Release builds stamp the version (from the git tag) and build number (the CI run).
+PLIST="$APP/Contents/Info.plist"
+if [ -n "${VERSION:-}" ]; then /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$PLIST"; fi
+if [ -n "${BUILD_NUMBER:-}" ]; then /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$PLIST"; fi
+
 # Signed like a release (hardened runtime), ad hoc unless SIGN_IDENTITY is set, so problems the
 # runtime would cause show up during development. The launcher is signed on its own first: it is
 # copied into every folder bundle and must stay valid outside PocketDock.app.
