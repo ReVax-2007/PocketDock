@@ -74,7 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.dockBar.settingsChanged()
             self.hotKey.register(self.dockSettings.launcherShortcut)
         }
-        hotKey.onPress = { [unowned self] in self.popover.toggleLauncher(self.launcherCatalog()) }
+        hotKey.onPress = { [unowned self] in self.openLauncher() }
         hotKey.register(dockSettings.launcherShortcut)
         dock.syncAll(store.folders)
         // Folder icons carry a running dot; re-render when an app inside one launches or quits.
@@ -94,7 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         statusMenu = StatusMenuController(vm: vm) { [unowned self] id, anchor in
             self.popover.toggle(id, anchor: anchor)
         }
-        statusMenu?.openLauncher = { [unowned self] in self.popover.toggleLauncher(self.launcherCatalog()) }
+        statusMenu?.openLauncher = { [unowned self] in self.openLauncher() }
         statusMenu?.launcherShortcut = { [unowned self] in self.dockSettings.launcherShortcut }
         if store.folders.isEmpty || store.loadError != nil || Self.launchedByUser {
             showEditor(nil)
@@ -175,11 +175,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     /// Rebuilt on every press so it reflects the latest folders and folder contents.
-    private func launcherCatalog() -> DockFolder {
-        let stacks = DockPinService().pinnedOthers()
-            .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }
-            .map { StackLoader.folder(for: $0, prefs: stackSettings.prefs(for: $0)) }
-        return LauncherCatalog.folder(folders: store.folders, stacks: stacks)
+    /// Opens at once with your folders' items, then adds the contents of pinned folders once
+    /// they've been read in the background (they can be large or cloud-backed).
+    private func openLauncher() {
+        popover.toggleLauncher(LauncherCatalog.folder(folders: store.folders, stacks: []))
+        guard popover.isLauncherOpen else { return }
+        let entries = DockPinService().pinnedOthers().map { ($0, stackSettings.prefs(for: $0)) }
+        guard !entries.isEmpty else { return }
+        Task {
+            let stacks = await StackLoader.loadFolders(entries)
+            popover.updateLauncher(LauncherCatalog.folder(folders: store.folders, stacks: stacks))
+        }
     }
 
     /// Settings for a real directory in the dock; one window, retargeted to whichever folder was asked for.

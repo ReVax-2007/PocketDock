@@ -77,6 +77,10 @@ final class DockBarModel {
     @ObservationIgnored var turnOff: () -> Void = {}
     @ObservationIgnored private let dock: DockHelperService
     @ObservationIgnored private let pins = DockPinService()
+    /// The right-hand section (pinned folders and files), read in the background because checking
+    /// and previewing a cloud folder can be slow. Starts empty and fills in a moment after launch.
+    private(set) var others: [DockTile] = []
+    @ObservationIgnored private var othersTask: Task<Void, Never>?
     /// Cached tile list. Rebuilt when anything it reads changes, and by `refresh()` for state macOS
     /// doesn't notify about (the Dock's pinned lists, folder contents, the Trash) — never per frame.
     private(set) var elements: [DockElement] = []
@@ -92,10 +96,53 @@ final class DockBarModel {
         self.dock = dock
         self.settings = settings
         self.stackSettings = stackSettings
+        refresh()
+    }
+
+    func refresh() {
+        reloadOthers()
         rebuild()
     }
 
-    func refresh() { rebuild() }
+    private func reloadOthers() {
+        let entries = pins.pinnedOthers().map { ($0, stackSettings.prefs(for: $0)) }
+        othersTask?.cancel()
+        othersTask = Task { [weak self] in
+            let tiles = await Task.detached(priority: .utility) { DockBarModel.otherTiles(entries) }.value
+            guard !Task.isCancelled, let self, !Self.sameContent(tiles, self.others) else { return }
+            self.others = tiles
+        }
+    }
+
+    /// Re-reading a folder gives its items new IDs, so tiles are compared by what they show.
+    /// Comparing whole tiles would never match, and each update would trigger another re-read.
+    nonisolated static func sameContent(_ a: [DockTile], _ b: [DockTile]) -> Bool {
+        func key(_ tile: DockTile) -> [String] {
+            [tile.id, tile.title, tile.preview.map { "\($0.grid)\($0.tint.map(String.init(describing:)) ?? "")" } ?? "-"]
+                + (tile.preview?.items.map(\.location) ?? [])
+        }
+        return a.map(key) == b.map(key)
+    }
+
+    /// Runs off the main thread.
+    nonisolated static func otherTiles(_ entries: [(URL, StackPreferences)]) -> [DockTile] {
+        entries
+            .filter { FileManager.default.fileExists(atPath: $0.0.path) }
+            .map { url, prefs -> DockTile in
+                let title = FileManager.default.displayName(atPath: url.path)
+                let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+                guard isDirectory else {
+                    return DockTile(id: "file-\(url.path)", kind: .file(url), title: title, running: false, section: .others)
+                }
+                var preview: DockFolder?
+                if prefs.display == .preview {
+                    var folder = StackLoader.folder(for: url, prefs: prefs)
+                    folder.items = Array(folder.items.prefix(9))
+                    preview = folder
+                }
+                return DockTile(id: "stack-\(url.path)", kind: .stack(url), title: title, running: false, section: .others, preview: preview)
+            }
+    }
 
     private func rebuild() {
         let next: [DockElement]
@@ -106,7 +153,9 @@ final class DockBarModel {
             next = withObservationTracking { computeElements() } onChange: { [weak self] in
                 Task { @MainActor in
                     self?.tracking = false
-                    self?.rebuild()
+                    // A folder's settings (e.g. contents preview) may have changed: re-read the
+                    // pinned folders too. Equal results stop here, so this doesn't loop.
+                    self?.refresh()
                 }
             }
         }
@@ -161,23 +210,8 @@ final class DockBarModel {
             }
         }
 
-        let others = pins.pinnedOthers()
-            .filter { FileManager.default.fileExists(atPath: $0.path) }
-            .map { url -> DockTile in
-                let title = FileManager.default.displayName(atPath: url.path)
-                let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
-                guard isDirectory else {
-                    return DockTile(id: "file-\(url.path)", kind: .file(url), title: title, running: false, section: .others)
-                }
-                let prefs = stackSettings.prefs(for: url)
-                var preview: DockFolder?
-                if prefs.display == .preview {
-                    var folder = StackLoader.folder(for: url, prefs: prefs)
-                    folder.items = Array(folder.items.prefix(9))
-                    preview = folder
-                }
-                return DockTile(id: "stack-\(url.path)", kind: .stack(url), title: title, running: false, section: .others, preview: preview)
-            }
+        _ = stackSettings.all // tracked, so a folder's settings change reloads `others`
+        let others = self.others
         let trash = DockTile(id: "trash", kind: .trash, title: "Trash", running: false, section: .others, trashFull: !Self.trashIsEmpty)
         return [main, open, others + [trash]].filter { !$0.isEmpty }
     }

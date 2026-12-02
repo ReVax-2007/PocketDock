@@ -7,6 +7,8 @@ struct StackSettingsView: View {
     let store: StackSettingsStore
     var removeFromDock: () -> Void
 
+    @State private var preview: DockFolder?
+
     private var prefs: StackPreferences { store.prefs(for: directory) }
 
     var body: some View {
@@ -14,8 +16,8 @@ struct StackSettingsView: View {
             Section {
                 HStack(spacing: 14) {
                     Group {
-                        if prefs.display == .preview {
-                            FolderIconView(folder: previewFolder, size: 56)
+                        if prefs.display == .preview, let preview {
+                            FolderIconView(folder: preview, size: 56)
                         } else {
                             Image(nsImage: NSWorkspace.shared.icon(forFile: directory.path))
                                 .resizable()
@@ -79,14 +81,17 @@ struct StackSettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .task(id: prefs) { await loadPreview() }
         .frame(width: 480)
         .frame(minHeight: 470)
     }
 
-    private var previewFolder: DockFolder {
-        var folder = StackLoader.folder(for: directory, prefs: prefs)
+    /// Read in the background whenever the settings change; the folder icon shows until it's ready.
+    private func loadPreview() async {
+        guard prefs.display == .preview else { preview = nil; return }
+        var folder = await StackLoader.load(directory, prefs: prefs)
         folder.items = Array(folder.items.prefix(9))
-        return folder
+        preview = folder
     }
 
     private func binding<Value>(_ keyPath: WritableKeyPath<StackPreferences, Value>) -> Binding<Value> {

@@ -15,6 +15,8 @@ final class PopoverController {
     private let quickLook = QuickLookSource()
     /// Watches the open stack's directory; stopped when the popover closes.
     private var stackWatcher: FileWatcher?
+    /// The folder whose contents are being read for a popover about to open.
+    private var loadingStack: URL?
 
     /// Sort, grid and tint for a real directory opened as a stack.
     var stackPrefs: (URL) -> StackPreferences = { _ in StackPreferences() }
@@ -43,23 +45,37 @@ final class PopoverController {
 
     /// Opens a directory pinned in the Dock (Downloads, OneDrive…) as a stack.
     func toggleStack(_ url: URL, anchor: PopoverAnchor) {
-        let stack = StackLoader.folder(for: url, prefs: stackPrefs(url))
-        if model?.folderID == stack.id {
+        let id = StackLoader.stableID(for: url)
+        if model?.folderID == id {
             dismiss()
             return
         }
-        if let last = lastClose, last.id == stack.id, Date().timeIntervalSince(last.time) < 0.6 {
+        if let last = lastClose, last.id == id, Date().timeIntervalSince(last.time) < 0.6 {
             return
         }
+        // Contents load in the background; a second click while loading isn't queued again.
+        guard loadingStack != url else { return }
+        loadingStack = url
+        let prefs = stackPrefs(url)
+        Task {
+            let stack = await StackLoader.load(url, prefs: prefs)
+            loadingStack = nil
+            showStack(stack, from: url, anchor: anchor)
+        }
+    }
+
+    private func showStack(_ stack: DockFolder, from url: URL, anchor: PopoverAnchor) {
         dismiss(animated: false)
         let model = PopoverViewModel(folderID: stack.id, store: store, stack: stack)
         model.openFoldersWith = DevApp.with(bundleID: stackPrefs(url).openFoldersWith)
         let watcher = FileWatcher { [weak self, weak model] in
             guard let self, let model else { return }
-            withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) {
-                model.stack = StackLoader.folder(for: url, prefs: self.stackPrefs(url))
+            let prefs = self.stackPrefs(url)
+            Task {
+                let updated = await StackLoader.load(url, prefs: prefs)
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) { model.stack = updated }
+                model.loadRepoStatuses()
             }
-            model.loadRepoStatuses()
         }
         watcher.watch(folders: [url])
         model.onEdit = { [weak self] in
@@ -75,6 +91,14 @@ final class PopoverController {
     }
 
     var isOpen: Bool { panel != nil }
+
+    var isLauncherOpen: Bool { model?.folderID == LauncherCatalog.id }
+
+    /// Fills in the launcher once pinned folders have been read in the background.
+    func updateLauncher(_ catalog: DockFolder) {
+        guard isLauncherOpen else { return }
+        model?.stack = catalog
+    }
 
     /// The hotkey launcher: every folder's items plus pinned real folders, searchable, centred on
     /// the screen with the pointer. Pressing the hotkey again closes it.
