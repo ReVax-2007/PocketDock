@@ -944,3 +944,66 @@ struct OthersReloadTests {
         #expect(!DockBarModel.sameContent(first, DockBarModel.otherTiles(entries)))
     }
 }
+
+@MainActor
+struct DockUndoTests {
+    private func makeModel() throws -> (DockBarModel, DockPinService, FolderStore) {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("dockundo-\(UUID().uuidString)")
+        let pins = DockPinService(domain: "com.pocketdock.tests.dockundo.\(UUID().uuidString)")
+        let store = FolderStore(fileURL: tmp.appendingPathComponent("folders.json"))
+        store.undoManager.groupsByEvent = false
+        let launcher = tmp.appendingPathComponent("launcher")
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        try Data("#!/bin/sh\n".utf8).write(to: launcher)
+        let dock = DockHelperService(root: tmp.appendingPathComponent("Folders"), pins: pins, launcherSource: launcher,
+                                     folderLookup: { store.folder($0) })
+        let defaults = try #require(UserDefaults(suiteName: "com.pocketdock.tests.dockundo.defaults.\(UUID().uuidString)"))
+        let model = DockBarModel(store: store, dock: dock, settings: DockBarSettings(defaults: defaults),
+                                 stackSettings: StackSettingsStore(defaults: defaults), pins: pins)
+        return (model, pins, store)
+    }
+
+    private func pinnedNames(_ pins: DockPinService) -> [String] {
+        pins.pinnedApps().map { $0.url.deletingPathExtension().lastPathComponent }
+    }
+
+    private func app(_ name: String) -> DockTile {
+        DockTile(id: "app-\(name)", kind: .app(URL(fileURLWithPath: "/Applications/\(name).app")), title: name, running: false)
+    }
+
+    private func step(_ store: FolderStore, _ change: () -> Void) {
+        store.undoManager.beginUndoGrouping()
+        change()
+        store.undoManager.endUndoGrouping()
+    }
+
+    @Test func dragOffIsUndoableAndRedoable() throws {
+        let (model, pins, store) = try makeModel()
+        ["Mail", "Music"].forEach { pins.add(URL(fileURLWithPath: "/Applications/\($0).app"), label: $0, bundleID: "") }
+        step(store) { model.remove(app("Mail")) }
+        #expect(pinnedNames(pins) == ["Music"])
+        #expect(store.undoManager.undoActionName == "Remove from Dock")
+        store.undoManager.undo()
+        #expect(pinnedNames(pins) == ["Mail", "Music"])
+        store.undoManager.redo()
+        #expect(pinnedNames(pins) == ["Music"])
+    }
+
+    @Test func rearrangingIsOneUndoStep() throws {
+        let (model, pins, store) = try makeModel()
+        ["A", "B", "C"].forEach { pins.add(URL(fileURLWithPath: "/Applications/\($0).app"), label: $0, bundleID: "") }
+        step(store) { model.commitOrder([app("C"), app("A"), app("B")]) }
+        #expect(pinnedNames(pins) == ["C", "A", "B"])
+        store.undoManager.undo()
+        #expect(pinnedNames(pins) == ["A", "B", "C"])
+        #expect(!store.undoManager.canUndo)
+    }
+
+    @Test func noChangeRecordsNothing() throws {
+        let (model, pins, store) = try makeModel()
+        pins.add(URL(fileURLWithPath: "/Applications/A.app"), label: "A", bundleID: "")
+        model.remove(app("Finder")) // not pinned: nothing changes
+        #expect(!store.undoManager.canUndo)
+        #expect(pins.snapshot() == pins.snapshot())
+    }
+}

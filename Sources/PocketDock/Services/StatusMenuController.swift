@@ -22,6 +22,17 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
 
+        // Folder edits and dock changes share one history; offered here because PocketDock is
+        // usually not the active app, so ⌘Z wouldn't reach it.
+        let undo = vm.store.undoManager
+        if undo.canUndo {
+            menu.addItem(ClosureMenuItem(undo.undoMenuItemTitle) { undo.undo() })
+        }
+        if undo.canRedo {
+            menu.addItem(ClosureMenuItem(undo.redoMenuItemTitle) { undo.redo() })
+        }
+        if undo.canUndo || undo.canRedo { menu.addItem(.separator()) }
+
         if vm.store.saveError != nil {
             let warning = ClosureMenuItem("Folder Changes Not Saved — Try Again") { [vm] in vm.store.retrySave() }
             warning.image = NSImage(systemSymbolName: "exclamationmark.octagon.fill", accessibilityDescription: "Warning")
