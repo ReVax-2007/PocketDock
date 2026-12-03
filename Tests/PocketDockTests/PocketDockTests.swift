@@ -1007,3 +1007,27 @@ struct DockUndoTests {
         #expect(pins.snapshot() == pins.snapshot())
     }
 }
+
+struct LauncherAllAppsTests {
+    @Test func appsFollowFoldersWithoutDuplicates() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("apps-\(UUID().uuidString)")
+        let real = dir.appendingPathComponent("Real/Editor.app")
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        let link = dir.appendingPathComponent("Editor.app")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        let other = dir.appendingPathComponent("Other.app")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+
+        var folder = DockFolder(name: "Dev")
+        folder.items = [FolderItem(url: link)] // pinned through the link
+        let catalog = LauncherCatalog.folder(folders: [folder], stacks: [], apps: [real, other])
+        #expect(catalog.items.map(\.location) == [link.path, other.path]) // linked app counted once, folder copy kept
+    }
+
+    @Test func installedAppsAreSearchable() {
+        let apps = AppCatalog.installedApps().map(\.url)
+        let catalog = LauncherCatalog.folder(folders: [], stacks: [], apps: apps)
+        #expect(catalog.items.contains { $0.name == "Notes" })
+        #expect(catalog.items.allSatisfy { $0.kind == .app })
+    }
+}
