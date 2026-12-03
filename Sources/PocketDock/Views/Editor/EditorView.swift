@@ -10,11 +10,12 @@ final class EditorSelection {
 struct EditorView: View {
     let vm: FoldersViewModel
     @Bindable var selection: EditorSelection
+    let dockSettings: DockBarSettings
 
     var body: some View {
         NavigationSplitView {
             List(selection: $selection.folderID) {
-                ForEach(vm.store.folders) { folder in
+                ForEach(Array(vm.store.folders.enumerated()), id: \.element.id) { index, folder in
                     HStack(spacing: 8) {
                         FolderIconView(folder: folder, size: 24)
                         Text(folder.name).lineLimit(1)
@@ -25,6 +26,12 @@ struct EditorView: View {
                                 .help("Smart folder: \(folder.rule!.summary)")
                         }
                         Spacer()
+                        if let shortcut = dockSettings.folderShortcuts.label(for: index) {
+                            Text(shortcut)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.tertiary)
+                                .help("Press \(shortcut) anywhere to open this folder")
+                        }
                         if vm.isPinned(folder) {
                             Image(systemName: "dock.rectangle")
                                 .font(.caption)

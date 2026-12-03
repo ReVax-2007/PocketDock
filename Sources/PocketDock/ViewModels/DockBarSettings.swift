@@ -67,6 +67,15 @@ final class DockBarSettings {
     @ObservationIgnored private let defaults: UserDefaults
     private static let key = "DockBarPreferences"
     private static let shortcutKey = "LauncherShortcut"
+    private(set) var folderShortcuts: FolderShortcuts
+    private static let folderShortcutsKey = "FolderShortcuts"
+
+    func setFolderShortcuts(_ shortcuts: FolderShortcuts) {
+        guard shortcuts != folderShortcuts else { return }
+        folderShortcuts = shortcuts
+        defaults.set(shortcuts.rawValue, forKey: Self.folderShortcutsKey)
+        onChange?()
+    }
 
     func setLauncherShortcut(_ shortcut: LauncherShortcut) {
         guard shortcut != launcherShortcut else { return }
@@ -78,6 +87,7 @@ final class DockBarSettings {
     init(defaults: UserDefaults = .standard, systemDock: SystemDockHider = SystemDockHider()) {
         self.defaults = defaults
         launcherShortcut = defaults.string(forKey: Self.shortcutKey).flatMap(LauncherShortcut.init(rawValue:)) ?? .optionSpace
+        folderShortcuts = defaults.string(forKey: Self.folderShortcutsKey).flatMap(FolderShortcuts.init(rawValue:)) ?? .controlOption
         if let data = defaults.data(forKey: Self.key), let saved = try? JSONDecoder().decode(DockBarPreferences.self, from: data) {
             prefs = saved
         } else {

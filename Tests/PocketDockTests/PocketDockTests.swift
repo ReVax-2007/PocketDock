@@ -1031,3 +1031,30 @@ struct LauncherAllAppsTests {
         #expect(catalog.items.allSatisfy { $0.kind == .app })
     }
 }
+
+@MainActor
+struct FolderShortcutTests {
+    @Test func labelsAndKeyCodes() {
+        #expect(FolderShortcuts.controlOption.label(for: 0) == "⌃⌥1")
+        #expect(FolderShortcuts.option.label(for: 8) == "⌥9")
+        #expect(FolderShortcuts.controlOption.label(for: 9) == nil) // only the first nine folders
+        #expect(FolderShortcuts.off.label(for: 0) == nil && FolderShortcuts.off.modifiers == nil)
+        #expect(FolderShortcuts.digitKeyCodes.count == 9 && Set(FolderShortcuts.digitKeyCodes).count == 9)
+    }
+
+    @Test func defaultsToControlOptionAndPersists() throws {
+        let defaults = try #require(UserDefaults(suiteName: "com.pocketdock.tests.foldershortcuts.\(UUID().uuidString)"))
+        let settings = DockBarSettings(defaults: defaults)
+        #expect(settings.folderShortcuts == .controlOption)
+        settings.setFolderShortcuts(.off)
+        #expect(DockBarSettings(defaults: defaults).folderShortcuts == .off)
+    }
+
+    @Test func registersNineAndClearsThem() {
+        let service = HotKeyService()
+        #expect(service.register(.controlOption) { _ in } == 9)
+        #expect(service.register(.off) { _ in } == 0)
+        #expect(service.register(.shiftOptionSpace)) // the launcher shortcut is independent
+        service.unregister()
+    }
+}

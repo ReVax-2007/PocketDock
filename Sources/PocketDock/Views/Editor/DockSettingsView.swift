@@ -53,8 +53,12 @@ struct DockSettingsView: View {
                                                               set: { settings.setLauncherShortcut($0) })) {
                     ForEach(LauncherShortcut.allCases) { Text($0.title).tag($0) }
                 }
+                Picker("Folder shortcuts", selection: Binding(get: { settings.folderShortcuts },
+                                                             set: { settings.setFolderShortcuts($0) })) {
+                    ForEach(FolderShortcuts.allCases) { Text($0.title).tag($0) }
+                }
             } footer: {
-                Text("Opens a search across every folder and pinned folder, wherever you are.")
+                Text("The launcher searches every folder, pinned folder and app. Folder shortcuts open your first nine folders, in the editor's order.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

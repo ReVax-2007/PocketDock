@@ -73,9 +73,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         dockSettings.onChange = { [unowned self] in
             self.dockBar.settingsChanged()
             self.hotKey.register(self.dockSettings.launcherShortcut)
+            self.registerFolderShortcuts()
         }
         hotKey.onPress = { [unowned self] in self.openLauncher() }
         hotKey.register(dockSettings.launcherShortcut)
+        registerFolderShortcuts()
         dock.syncAll(store.folders)
         // Folder icons carry a running dot; re-render when an app inside one launches or quits.
         RunningApps.shared.onChange = { [unowned self] in
@@ -175,6 +177,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     /// Rebuilt on every press so it reflects the latest folders and folder contents.
+    /// ⌃⌥1–9 (by default) open folders 1–9 in the editor's sidebar order, centred like the
+    /// launcher; pressing the same shortcut again closes it.
+    private func registerFolderShortcuts() {
+        hotKey.register(dockSettings.folderShortcuts) { [unowned self] index in
+            guard store.folders.indices.contains(index) else { NSSound.beep(); return }
+            popover.toggle(store.folders[index].id, anchor: PopoverAnchor(point: NSEvent.mouseLocation, edge: .center))
+        }
+    }
+
     /// Opens at once with your folders' items, then adds pinned-folder contents and every
     /// installed app once they've been read in the background (folders can be large or
     /// cloud-backed; scanning apps reads a couple of hundred bundles).
@@ -241,7 +252,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             editorSelection.folderID = store.folders.first?.id
         }
         if editorWindow == nil {
-            let host = NSHostingController(rootView: EditorView(vm: vm, selection: editorSelection))
+            let host = NSHostingController(rootView: EditorView(vm: vm, selection: editorSelection, dockSettings: dockSettings))
             host.sceneBridgingOptions = [.toolbars, .title]
             let window = NSWindow(contentViewController: host)
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
