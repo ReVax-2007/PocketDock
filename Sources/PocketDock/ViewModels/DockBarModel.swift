@@ -76,7 +76,9 @@ final class DockBarModel {
     @ObservationIgnored let stackSettings: StackSettingsStore
     @ObservationIgnored var turnOff: () -> Void = {}
     @ObservationIgnored private let dock: DockHelperService
-    @ObservationIgnored private let pins = DockPinService()
+    @ObservationIgnored private let pins: DockPinService
+    /// Shared with folder edits, so ⌘Z in the editor or a popover undoes whichever came last.
+    @ObservationIgnored private var undoManager: UndoManager { store.undoManager }
     /// The right-hand section (pinned folders and files), read in the background because checking
     /// and previewing a cloud folder can be slow. Starts empty and fills in a moment after launch.
     private(set) var others: [DockTile] = []
@@ -91,7 +93,9 @@ final class DockBarModel {
 
     private static let finderPath = "/System/Library/CoreServices/Finder.app"
 
-    init(store: FolderStore, dock: DockHelperService, settings: DockBarSettings, stackSettings: StackSettingsStore) {
+    init(store: FolderStore, dock: DockHelperService, settings: DockBarSettings, stackSettings: StackSettingsStore,
+         pins: DockPinService = DockPinService()) {
+        self.pins = pins
         self.store = store
         self.dock = dock
         self.settings = settings
@@ -247,21 +251,21 @@ final class DockBarModel {
             menu.addItem(ClosureMenuItem("Edit Folder…") { [weak self] in self?.editFolder(id) })
             if let folder = store.folder(id), dock.isPinned(id) {
                 menu.addItem(ClosureMenuItem("Remove from Dock") { [weak self] in
-                    self?.dock.unpin(folder)
-                    self?.refresh()
+                    self?.recordDockChange("Remove from Dock") { self?.dock.unpin(folder) }
                 })
             }
         case .app(let url):
             let pinned = pins.contains(url)
             menu.addItem(ClosureMenuItem(pinned ? "Remove from Dock" : "Keep in Dock") { [weak self] in
                 guard let self else { return }
-                if pinned {
-                    self.pins.remove(url)
-                } else {
-                    let name = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
-                    self.pins.add(url, label: name, bundleID: Bundle(url: url)?.bundleIdentifier ?? "")
+                self.recordDockChange(pinned ? "Remove from Dock" : "Keep in Dock") {
+                    if pinned {
+                        self.pins.remove(url)
+                    } else {
+                        let name = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+                        self.pins.add(url, label: name, bundleID: Bundle(url: url)?.bundleIdentifier ?? "")
+                    }
                 }
-                self.refresh()
             })
             menu.addItem(ClosureMenuItem("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) })
             if let app = running.app(at: url.path) {
@@ -274,20 +278,26 @@ final class DockBarModel {
             menu.addItem(ClosureMenuItem("Open in Finder") { NSWorkspace.shared.open(url) })
             if let openIn = DevApp.openInMenuItem(for: url) { menu.addItem(openIn) }
             menu.addItem(ClosureMenuItem("Remove from Dock") { [weak self] in
-                self?.pins.removeOther(url)
-                self?.refresh()
+                self?.recordDockChange("Remove from Dock") { self?.pins.removeOther(url) }
             })
         case .file(let url):
             menu.addItem(ClosureMenuItem("Open") { NSWorkspace.shared.open(url) })
             menu.addItem(ClosureMenuItem("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) })
             menu.addItem(ClosureMenuItem("Remove from Dock") { [weak self] in
-                self?.pins.removeOther(url)
-                self?.refresh()
+                self?.recordDockChange("Remove from Dock") { self?.pins.removeOther(url) }
             })
         case .finder, .trash, nil:
             break
         }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
+        // The dock never takes keyboard focus, so undo is offered here as well as through ⌘Z.
+        if undoManager.canUndo {
+            menu.addItem(ClosureMenuItem(undoManager.undoMenuItemTitle) { [weak self] in self?.undoManager.undo() })
+        }
+        if undoManager.canRedo {
+            menu.addItem(ClosureMenuItem(undoManager.redoMenuItemTitle) { [weak self] in self?.undoManager.redo() })
+        }
+        if undoManager.canUndo || undoManager.canRedo { menu.addItem(.separator()) }
         menu.addItem(ClosureMenuItem("Add Folder to Dock…") { [weak self] in self?.addFoldersToDock() })
         menu.addItem(ClosureMenuItem("Dock Settings…") { [weak self] in self?.showSettings() })
         menu.addItem(ClosureMenuItem("Turn Off PocketDock Dock") { [weak self] in self?.turnOff() })
@@ -299,6 +309,10 @@ final class DockBarModel {
     /// Saves a section's new order to the Dock's own pinned lists, so the macOS Dock matches when
     /// it comes back. Folders shown but not yet pinned are pinned at their new spot.
     func commitOrder(_ tiles: [DockTile]) {
+        recordDockChange("Move Tile") { reorder(tiles) }
+    }
+
+    private func reorder(_ tiles: [DockTile]) {
         switch tiles.first(where: \.canMove)?.section {
         case .main:
             let urls = tiles.compactMap { tile -> URL? in
@@ -312,7 +326,6 @@ final class DockBarModel {
                 }
             }
             pins.reorderApps(urls)
-            dock.notePinsChanged()
         case .others:
             pins.reorderOthers(tiles.compactMap { tile in
                 switch tile.kind {
@@ -323,17 +336,46 @@ final class DockBarModel {
         default:
             return
         }
-        refresh()
     }
 
     /// Dragged off the dock.
     func remove(_ tile: DockTile) {
         guard tile.canRemove else { return }
-        switch tile.kind {
-        case .app(let url): pins.remove(url)
-        case .stack(let url), .file(let url): pins.removeOther(url)
-        default: return
+        recordDockChange("Remove from Dock") {
+            switch tile.kind {
+            case .app(let url): pins.remove(url)
+            case .stack(let url), .file(let url): pins.removeOther(url)
+            default: break
+            }
         }
+    }
+
+    // MARK: Undo
+
+    /// Makes a change to the Dock's pinned lists undoable: the lists before and after are
+    /// snapshotted, and undo/redo swap between them.
+    private func recordDockChange(_ name: String, _ change: () -> Void) {
+        let before = pins.snapshot()
+        change()
+        let after = pins.snapshot()
+        pinsChanged()
+        guard before != after else { return }
+        registerDockUndo(restoring: before, then: after, named: name)
+    }
+
+    private func registerDockUndo(restoring snapshot: DockPinService.Snapshot, then other: DockPinService.Snapshot,
+                                  named name: String) {
+        undoManager.registerUndo(withTarget: self) { model in
+            model.pins.restore(snapshot)
+            model.pinsChanged()
+            // Registered while undoing, so it becomes the redo (and the other way round).
+            model.registerDockUndo(restoring: other, then: snapshot, named: name)
+        }
+        undoManager.setActionName(name)
+    }
+
+    private func pinsChanged() {
+        dock.notePinsChanged()
         refresh()
     }
 

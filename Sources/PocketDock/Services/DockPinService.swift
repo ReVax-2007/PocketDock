@@ -7,6 +7,26 @@ struct DockPinService {
     private static let appsKey = "persistent-apps"
     private static let othersKey = "persistent-others"
 
+    /// Both pinned lists as they are now, for undo.
+    struct Snapshot: Equatable {
+        fileprivate let apps: NSArray
+        fileprivate let others: NSArray
+
+        static func == (a: Snapshot, b: Snapshot) -> Bool {
+            a.apps.isEqual(b.apps) && a.others.isEqual(b.others)
+        }
+    }
+
+    func snapshot() -> Snapshot {
+        Snapshot(apps: entries() as NSArray, others: entries(Self.othersKey) as NSArray)
+    }
+
+    /// Puts both pinned lists back exactly as `snapshot` recorded them.
+    func restore(_ snapshot: Snapshot) {
+        write(snapshot.apps as? [[String: Any]] ?? [])
+        write(snapshot.others as? [[String: Any]] ?? [], key: Self.othersKey)
+    }
+
     /// The Dock's pinned apps in order (file tiles only; folders, spacers and documents are skipped).
     func pinnedApps() -> [(url: URL, bundleID: String?)] {
         entries().compactMap { entry in
