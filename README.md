@@ -27,6 +27,12 @@ GitHub Actions (`.github/workflows/`):
 
   It tests, builds with that version, zips the app with a SHA-256 checksum, and attaches both to the
   release. Pull requests that change the release pipeline get a dry run with nothing published.
+
+  The tag is checked first: it must be on `main`, on a commit not already released, and newer than
+  the last release. A refused tag is deleted and nothing is published. Check one before pushing it
+  with `scripts/check-release-tag.sh v1.2.0 main`.
+- **`main` is protected**: pull requests need the **test** check to pass before merging, and direct
+  pushes, force-pushes and deleting `main` are blocked, for admins too.
 - **Dependabot** checks monthly for updates to the actions the workflows use.
 
 Releases are unsigned (ad hoc) until you add Developer ID secrets to the repository; the release
