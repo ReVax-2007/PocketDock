@@ -33,7 +33,7 @@ jobs:
     env:
       SIGNED: ${{ secrets.DEVELOPER_ID_CERT_P12 != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Version
         run: |
