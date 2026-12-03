@@ -175,16 +175,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     /// Rebuilt on every press so it reflects the latest folders and folder contents.
-    /// Opens at once with your folders' items, then adds the contents of pinned folders once
-    /// they've been read in the background (they can be large or cloud-backed).
+    /// Opens at once with your folders' items, then adds pinned-folder contents and every
+    /// installed app once they've been read in the background (folders can be large or
+    /// cloud-backed; scanning apps reads a couple of hundred bundles).
     private func openLauncher() {
         popover.toggleLauncher(LauncherCatalog.folder(folders: store.folders, stacks: []))
         guard popover.isLauncherOpen else { return }
         let entries = DockPinService().pinnedOthers().map { ($0, stackSettings.prefs(for: $0)) }
-        guard !entries.isEmpty else { return }
         Task {
-            let stacks = await StackLoader.loadFolders(entries)
-            popover.updateLauncher(LauncherCatalog.folder(folders: store.folders, stacks: stacks))
+            async let stacks = StackLoader.loadFolders(entries)
+            async let apps = Task.detached(priority: .userInitiated) {
+                AppCatalog.installedApps()
+                    .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                    .map(\.url)
+            }.value
+            popover.updateLauncher(LauncherCatalog.folder(folders: store.folders, stacks: await stacks, apps: await apps))
         }
     }
 
