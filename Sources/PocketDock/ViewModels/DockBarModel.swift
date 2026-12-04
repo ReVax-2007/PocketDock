@@ -259,12 +259,7 @@ final class DockBarModel {
             menu.addItem(ClosureMenuItem(pinned ? "Remove from Dock" : "Keep in Dock") { [weak self] in
                 guard let self else { return }
                 self.recordDockChange(pinned ? "Remove from Dock" : "Keep in Dock") {
-                    if pinned {
-                        self.pins.remove(url)
-                    } else {
-                        let name = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
-                        self.pins.add(url, label: name, bundleID: Bundle(url: url)?.bundleIdentifier ?? "")
-                    }
+                    if pinned { self.pins.remove(url) } else { self.pinApp(url) }
                 }
             })
             menu.addItem(ClosureMenuItem("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) })
@@ -381,22 +376,71 @@ final class DockBarModel {
 
     // MARK: Drops
 
-    func dropOperation(on tile: DockTile?) -> NSDragOperation {
+    enum DropAction: Equatable {
+        case none
+        case openWith(URL)
+        case addToFolder(UUID)
+        case trash
+        /// Keep the dropped apps (main section) or folders (right-hand section) in the dock.
+        case pin(DockTile.Section)
+    }
+
+    /// What dropping `urls` on `tile` does, as in the macOS Dock: documents open with an app,
+    /// anything goes into a PocketDock folder or the Trash, and apps or folders dropped elsewhere
+    /// along the dock are pinned where they land.
+    func dropAction(for urls: [URL], on tile: DockTile?) -> DropAction {
+        guard !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return .none }
+        let allApps = urls.allSatisfy { $0.pathExtension.lowercased() == "app" }
         switch tile?.kind {
-        case .app, .folder: .copy
+        case .folder(let id): return .addToFolder(id)
+        case .trash: return .trash
+        case .app(let url) where !allApps: return .openWith(url)
+        default: break
+        }
+        if allApps { return .pin(.main) }
+        if urls.allSatisfy(\.isPlainDirectory) { return .pin(.others) }
+        return .none
+    }
+
+    nonisolated static func operation(for action: DropAction) -> NSDragOperation {
+        switch action {
+        case .none: []
         case .trash: .delete
-        default: []
+        default: .copy
         }
     }
 
-    /// Files dropped on an app open with it, on a folder are added to it, on the Trash are moved to the Trash.
-    func performDrop(_ urls: [URL], on tile: DockTile?) -> Bool {
-        guard !urls.isEmpty else { return false }
-        switch tile?.kind {
-        case .app(let url):
-            NSWorkspace.shared.open(urls, withApplicationAt: url, configuration: NSWorkspace.OpenConfiguration())
+    /// Tiles for dropped apps or folders, as they'll look once pinned (used for the drop preview).
+    func dropTiles(for urls: [URL], section: DockTile.Section) -> [DockTile] {
+        urls.map { url in
+            if section == .main { return tile(forAppAt: url) }
+            return DockTile(id: "stack-\(url.path)", kind: .stack(url), title: FileManager.default.displayName(atPath: url.path),
+                            running: false, section: .others)
+        }
+    }
+
+    /// Pins the dropped items and saves the section in `order` (the drop preview), as one undo step.
+    func pin(_ urls: [URL], section: DockTile.Section, order: [DockElement]) {
+        recordDockChange("Keep in Dock") {
+            for url in urls {
+                if section == .main { pinApp(url) } else { pins.addOther(url) }
+            }
+            reorder(order.compactMap(\.tile).filter { $0.section == section })
+        }
+    }
+
+    private func pinApp(_ url: URL) {
+        let name = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+        pins.add(url, label: name, bundleID: Bundle(url: url)?.bundleIdentifier ?? "")
+    }
+
+    /// Opens with an app, adds to a folder, or moves to the Trash.
+    func performDrop(_ urls: [URL], action: DropAction) -> Bool {
+        switch action {
+        case .openWith(let app):
+            NSWorkspace.shared.open(urls, withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
             return true
-        case .folder(let id):
+        case .addToFolder(let id):
             return store.addItems(urls, to: id) > 0
         case .trash:
             var moved = false
@@ -405,9 +449,14 @@ final class DockBarModel {
             }
             refresh()
             return moved
-        default:
+        case .none, .pin:
             return false
         }
+    }
+
+    /// The file behind an item dragged out of a PocketDock popover.
+    func itemURL(id: UUID) -> URL? {
+        store.folders.lazy.flatMap(\.items).first { $0.id == id }?.url
     }
 
     // MARK: Icons

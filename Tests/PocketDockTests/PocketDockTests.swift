@@ -1058,3 +1058,68 @@ struct FolderShortcutTests {
         service.unregister()
     }
 }
+
+@MainActor
+struct DropToPinTests {
+    private func makeModel() throws -> (DockBarModel, DockPinService, FolderStore) {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("droppin-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        let pins = DockPinService(domain: "com.pocketdock.tests.droppin.\(UUID().uuidString)")
+        let store = FolderStore(fileURL: tmp.appendingPathComponent("folders.json"))
+        store.undoManager.groupsByEvent = false
+        let launcher = tmp.appendingPathComponent("launcher")
+        try Data("#!/bin/sh\n".utf8).write(to: launcher)
+        let dock = DockHelperService(root: tmp.appendingPathComponent("Folders"), pins: pins, launcherSource: launcher,
+                                     folderLookup: { store.folder($0) })
+        let defaults = try #require(UserDefaults(suiteName: "com.pocketdock.tests.droppin.d.\(UUID().uuidString)"))
+        let model = DockBarModel(store: store, dock: dock, settings: DockBarSettings(defaults: defaults),
+                                 stackSettings: StackSettingsStore(defaults: defaults), pins: pins)
+        return (model, pins, store)
+    }
+
+    private func appURL(_ name: String) -> URL { URL(fileURLWithPath: "/Applications/\(name).app") }
+    private func app(_ name: String, _ section: DockTile.Section = .main) -> DockTile {
+        DockTile(id: "app-\(appURL(name).path)", kind: .app(appURL(name)), title: name, running: false, section: section)
+    }
+
+    @Test func dropActionsMatchTheMacOSDock() throws {
+        let (model, _, _) = try makeModel()
+        let doc = URL(fileURLWithPath: "/tmp/report.pdf")
+        let folder = FileManager.default.temporaryDirectory
+        let folderTile = DockTile(id: "f", kind: .folder(UUID()), title: "F", running: false)
+        #expect(model.dropAction(for: [doc], on: app("Preview")) == .openWith(appURL("Preview")))
+        #expect(model.dropAction(for: [appURL("Zed")], on: app("Preview")) == .pin(.main)) // apps never "open with"
+        #expect(model.dropAction(for: [appURL("Zed")], on: nil) == .pin(.main))
+        #expect(model.dropAction(for: [folder], on: nil) == .pin(.others))
+        #expect(model.dropAction(for: [doc], on: nil) == .none)
+        if case .addToFolder = model.dropAction(for: [appURL("Zed")], on: folderTile) {} else { Issue.record("folder tile should take the drop") }
+        #expect(model.dropAction(for: [doc], on: DockTile(id: "trash", kind: .trash, title: "Trash", running: false, section: .others)) == .trash)
+    }
+
+    @Test func insertsAtThePointerAndMovesExistingTiles() {
+        let finder = DockElement.tile(DockTile(id: "finder", kind: .finder, title: "Finder", running: true))
+        let elements: [DockElement] = [finder, .tile(app("A")), .tile(app("B")), .separator(1), .tile(app("Open", .open))]
+        let geometry = DockBarGeometry(elements: elements, base: 48, large: 48)
+        // Between A and B.
+        let between = (geometry.restCenters[1] + geometry.restCenters[2]) / 2
+        #expect(geometry.inserting([app("New")], at: between).map(\.id) == ["finder", app("A").id, app("New").id, app("B").id, "separator-1", app("Open").id])
+        // Far left still stays after Finder.
+        #expect(geometry.inserting([app("New")], at: -100).map(\.id).prefix(2) == ["finder", app("New").id])
+        // Pinning an open app moves it out of the open section instead of duplicating it.
+        let moved = geometry.inserting([app("Open")], at: between).map(\.id)
+        #expect(moved.filter { $0 == app("Open").id }.count == 1 && moved[2] == app("Open").id)
+    }
+
+    @Test func pinAtSpotIsOneUndoStep() throws {
+        let (model, pins, store) = try makeModel()
+        ["A", "B"].forEach { pins.add(appURL($0), label: $0, bundleID: "") }
+        let finder = DockElement.tile(DockTile(id: "finder", kind: .finder, title: "Finder", running: true))
+        let order: [DockElement] = [finder, .tile(app("A")), .tile(app("New")), .tile(app("B"))]
+        store.undoManager.beginUndoGrouping()
+        model.pin([appURL("New")], section: .main, order: order)
+        store.undoManager.endUndoGrouping()
+        #expect(pins.pinnedApps().map { $0.url.deletingPathExtension().lastPathComponent } == ["A", "New", "B"])
+        store.undoManager.undo()
+        #expect(pins.pinnedApps().map { $0.url.deletingPathExtension().lastPathComponent } == ["A", "B"])
+    }
+}

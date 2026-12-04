@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// PocketDock's own dock: a panel on the chosen screen edge with magnification, auto-hide,
 /// context menus and file drops. Shown while PocketDock replaces the macOS Dock.
@@ -175,7 +176,8 @@ final class DockBarController {
     private func panelSize(for geometry: DockBarGeometry) -> CGSize {
         let labelRoom: CGFloat = vertical ? 280 : 44
         state.labelRoom = labelRoom
-        let along = geometry.restLength + geometry.maxSpread * 2 + 40
+        // One spare tile of room, for the gap a drop preview opens.
+        let along = geometry.restLength + geometry.maxSpread * 2 + 40 + geometry.tileLength
         let across = geometry.edgeGap + geometry.thickness + (geometry.large - geometry.base) + labelRoom
         return vertical ? CGSize(width: across, height: along) : CGSize(width: along, height: across)
     }
@@ -356,14 +358,37 @@ final class DockBarController {
         model.menu(for: tile(at: point))
     }
 
-    fileprivate func dropOperation(at point: NSPoint) -> NSDragOperation {
-        pointerMoved(to: point)
-        return model.dropOperation(on: tile(at: point))
+    /// While files are dragged over the dock. Apps and folders that would be pinned get a live
+    /// gap at the drop spot; otherwise the tile under the pointer magnifies as usual.
+    fileprivate func dropOperation(at point: NSPoint, urls: [URL], fromPopover: Bool) -> NSDragOperation {
+        let action = model.dropAction(for: urls, on: tile(at: point))
+        guard case .pin(let section) = action else {
+            state.previewOrder = nil
+            pointerMoved(to: point)
+            return DockBarModel.operation(for: action)
+        }
+        state.hover = nil
+        state.previewOrder = DockBarGeometry.fitted(elements: model.elements, prefs: prefs, available: state.available)
+            .inserting(model.dropTiles(for: urls, section: section), at: along(point))
+        // Dragged out of a popover, the item moves from its folder into the dock.
+        return fromPopover ? .move : .copy
+    }
+
+    fileprivate func itemURL(_ id: UUID) -> URL? { model.itemURL(id: id) }
+
+    fileprivate func dropEnded() {
+        state.previewOrder = nil
+        state.hover = nil
     }
 
     fileprivate func performDrop(_ urls: [URL], at point: NSPoint) -> Bool {
-        defer { state.hover = nil }
-        return model.performDrop(urls, on: tile(at: point))
+        defer { dropEnded() }
+        let action = model.dropAction(for: urls, on: tile(at: point))
+        guard case .pin(let section) = action else { return model.performDrop(urls, action: action) }
+        let order = state.previewOrder ?? DockBarGeometry.fitted(elements: model.elements, prefs: prefs, available: state.available)
+            .inserting(model.dropTiles(for: urls, section: section), at: along(point))
+        model.pin(urls, section: section, order: order)
+        return true
     }
 
     /// The area the bar currently draws in, in screen coordinates.
@@ -447,7 +472,7 @@ private final class DockEventView: NSView {
     init(controller: DockBarController) {
         self.controller = controller
         super.init(frame: .zero)
-        registerForDraggedTypes([.fileURL])
+        registerForDraggedTypes([.fileURL, NSPasteboard.PasteboardType(UTType.pocketDockItem.identifier)])
         setAccessibilityElement(false)
     }
 
@@ -510,25 +535,35 @@ private final class DockEventView: NSView {
 
     // MARK: Drops
 
+    /// Files from Finder, or an item dragged out of a PocketDock popover.
+    private func dragged(_ sender: NSDraggingInfo) -> (urls: [URL], fromPopover: Bool) {
+        let pasteboard = sender.draggingPasteboard
+        let files = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        if !files.isEmpty { return (files, false) }
+        let itemType = NSPasteboard.PasteboardType(UTType.pocketDockItem.identifier)
+        let ids = (pasteboard.pasteboardItems ?? []).compactMap { $0.string(forType: itemType).flatMap(UUID.init(uuidString:)) }
+        return (ids.compactMap(controller.itemURL), !ids.isEmpty)
+    }
+
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         controller.dragging = true
-        return controller.dropOperation(at: convert(sender.draggingLocation, from: nil))
+        return draggingUpdated(sender)
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        controller.dropOperation(at: convert(sender.draggingLocation, from: nil))
+        let (urls, fromPopover) = dragged(sender)
+        return controller.dropOperation(at: convert(sender.draggingLocation, from: nil), urls: urls, fromPopover: fromPopover)
     }
 
     override func draggingExited(_ sender: NSDraggingInfo?) {
         controller.dragging = false
-        controller.pointerLeft()
+        controller.dropEnded()
         controller.tick()
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         controller.dragging = false
         defer { controller.tick() }
-        let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        return controller.performDrop(urls, at: convert(sender.draggingLocation, from: nil))
+        return controller.performDrop(dragged(sender).urls, at: convert(sender.draggingLocation, from: nil))
     }
 }
