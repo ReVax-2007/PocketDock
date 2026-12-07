@@ -83,6 +83,18 @@ final class HotKeyService {
     private static let signature = OSType(0x50444B31) // "PDK1"
     private static let launcherID: UInt32 = 1
     private static let firstFolderID: UInt32 = 11
+    private static let dockFocusID: UInt32 = 2
+
+    /// ⌃⌥D puts PocketDock's dock in keyboard mode. ⌃F3 (the macOS Dock's own shortcut) is kept by
+    /// macOS for its Dock, so it can't be used here.
+    @discardableResult
+    func registerDockFocus(_ enabled: Bool, action: @escaping () -> Void) -> Bool {
+        guard enabled else {
+            clear(Self.dockFocusID)
+            return true
+        }
+        return set(Self.dockFocusID, keyCode: UInt32(kVK_ANSI_D), modifiers: UInt32(controlKey | optionKey), action: action)
+    }
 
     /// The launcher shortcut; replaces the previous one. Returns false if macOS refused it.
     @discardableResult

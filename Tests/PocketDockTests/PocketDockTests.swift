@@ -1123,3 +1123,43 @@ struct DropToPinTests {
         #expect(pins.pinnedApps().map { $0.url.deletingPathExtension().lastPathComponent } == ["A", "B"])
     }
 }
+
+@MainActor
+struct DockKeyboardTests {
+    private func tile(_ title: String) -> DockElement {
+        .tile(DockTile(id: title, kind: .trash, title: title, running: false))
+    }
+    private var elements: [DockElement] {
+        [tile("Finder"), tile("Safari"), .separator(1), tile("Slack"), tile("Trash")]
+    }
+
+    @Test func movesSkippingSeparatorsAndStopsAtEnds() {
+        #expect(DockKeyboard.move(from: nil, by: 1, in: elements) == 0)  // starts at the first tile
+        #expect(DockKeyboard.move(from: nil, by: -1, in: elements) == 4) // or the last, going back
+        #expect(DockKeyboard.move(from: 1, by: 1, in: elements) == 3)    // skips the divider
+        #expect(DockKeyboard.move(from: 3, by: -1, in: elements) == 1)
+        #expect(DockKeyboard.move(from: 4, by: 1, in: elements) == 4)    // stays at the end
+        #expect(DockKeyboard.move(from: 0, by: -1, in: elements) == 0)
+        #expect(DockKeyboard.move(from: nil, by: 1, in: [.separator(1)]) == nil)
+    }
+
+    @Test func letterJumpsToNextMatchAndWraps() {
+        #expect(DockKeyboard.jump(to: "s", after: 0, in: elements) == 1)  // Safari
+        #expect(DockKeyboard.jump(to: "S", after: 1, in: elements) == 3)  // then Slack
+        #expect(DockKeyboard.jump(to: "s", after: 3, in: elements) == 1)  // wraps to Safari
+        #expect(DockKeyboard.jump(to: "x", after: 0, in: elements) == nil)
+    }
+
+    @Test func panelTakesFocusOnlyInKeyboardMode() {
+        let panel = DockPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        #expect(!panel.canBecomeKey)
+        panel.acceptsKeyFocus = true
+        #expect(panel.canBecomeKey)
+    }
+
+    @Test func dockFocusShortcutRegisters() {
+        let service = HotKeyService()
+        #expect(service.registerDockFocus(true) {})
+        #expect(service.registerDockFocus(false) {})
+    }
+}

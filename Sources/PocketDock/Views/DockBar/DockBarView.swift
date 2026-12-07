@@ -14,6 +14,11 @@ final class DockBarState {
     var labelRoom: CGFloat = 44
     /// The folder or stack tile whose popover is open; drawn highlighted.
     var openTileID: String?
+    /// The tile selected in keyboard mode (⌃⌥D); drawn with a focus ring and its name.
+    var focusedIndex: Int?
+    /// Set by the controller, for the VoiceOver actions on each tile.
+    @ObservationIgnored var showMenu: ((String) -> Void)?
+    @ObservationIgnored var activateTile: ((String) -> Void)?
     /// While rearranging: the dragged tile, where the pointer is along the bar, the order it would
     /// drop into, and whether letting go now would remove it.
     var dragID: String?
@@ -36,7 +41,9 @@ struct DockBarView: View {
                                               prefs: model.settings.prefs, available: state.available)
         let layout = geometry.layout(hover: state.hover)
         let offset = (axisLength - geometry.restLength) / 2
-        let hovered = state.hover.flatMap { geometry.tileIndex(at: $0, in: layout) }
+        // The name shows for the hovered tile, or in keyboard mode for the focused one.
+        let focused = state.focusedIndex.flatMap { geometry.elements.indices.contains($0) ? $0 : nil }
+        let hovered = state.hover.flatMap { geometry.tileIndex(at: $0, in: layout) } ?? focused
 
         ZStack(alignment: .topLeading) {
             background(geometry: geometry, layout: layout, offset: offset)
@@ -59,6 +66,13 @@ struct DockBarView: View {
                         .position(point(along: offset + layout.centers[index],
                                         across: geometry.edgeGap + geometry.padding + geometry.dotSpace + layout.sizes[index] / 2))
                         .animation(.easeOut(duration: 0.15), value: state.openTileID)
+                    if focused == index {
+                        RoundedRectangle(cornerRadius: (layout.sizes[index] + 10) * 0.26, style: .continuous)
+                            .strokeBorder(Color.accentColor, lineWidth: 2.5)
+                            .frame(width: layout.sizes[index] + 10, height: layout.sizes[index] + 10)
+                            .position(point(along: offset + layout.centers[index],
+                                            across: geometry.edgeGap + geometry.padding + geometry.dotSpace + layout.sizes[index] / 2))
+                    }
                     tileView(tile, size: layout.sizes[index], geometry: geometry)
                         .position(point(along: offset + layout.centers[index],
                                         across: geometry.edgeGap + geometry.padding + geometry.dotSpace + layout.sizes[index] / 2))
@@ -128,7 +142,8 @@ struct DockBarView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(tile.title + (tile.running ? ", running" : ""))
         .accessibilityAddTraits(.isButton)
-        .accessibilityAction { model.activate(tile, anchor: PopoverAnchor(point: NSEvent.mouseLocation, edge: position.edge)) }
+        .accessibilityAction { state.activateTile?(tile.id) }
+        .accessibilityAction(named: "Show Menu") { state.showMenu?(tile.id) }
     }
 
     /// The name bubble, on the screen-centre side of the hovered icon.
