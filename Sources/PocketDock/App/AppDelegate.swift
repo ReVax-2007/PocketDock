@@ -142,7 +142,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             systemDock.hide()
             DockRestoreWatcher.start()
             dockBar.show()
+            hotKey.registerDockFocus(true) { [unowned self] in self.dockBar.focusWithKeyboard() }
         } else {
+            hotKey.registerDockFocus(false) {}
             dockBar.hide()
             systemDock.restore()
         }

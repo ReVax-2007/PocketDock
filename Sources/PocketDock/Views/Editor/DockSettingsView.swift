@@ -11,7 +11,7 @@ struct DockSettingsView: View {
                 Toggle("Use PocketDock as Dock", isOn: Binding(get: { vm.replacesSystemDock },
                                                                 set: { _ in vm.toggleDockReplacement() }))
             } footer: {
-                Text("Hides the macOS Dock and shows PocketDock's instead. The macOS Dock comes back when you turn this off or quit PocketDock.")
+                Text("Hides the macOS Dock and shows PocketDock's instead. The macOS Dock comes back when you turn this off or quit PocketDock. Press ⌃⌥D to use the dock from the keyboard: arrows to move, Return to open, ⇧F10 for the menu, Esc to leave.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

@@ -41,7 +41,11 @@ final class DockBarController {
 
     func show() {
         guard panel == nil else { return }
-        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let panel = DockPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.keyHandler = { [weak self] event in self?.handleKey(event) ?? false }
+        panel.onResignKey = { [weak self] in self?.endKeyboardFocus() }
+        state.showMenu = { [weak self] id in self?.showMenu(forTileID: id) }
+        state.activateTile = { [weak self] id in self?.activate(tileID: id) }
         panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)))
         // Like the system Dock: on every Space, but not over full-screen apps.
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
@@ -272,15 +276,103 @@ final class DockBarController {
     fileprivate func click(at point: NSPoint) {
         let geometry = geometry
         let layout = geometry.layout(hover: state.hover)
-        guard let index = tileIndex(at: point, geometry: geometry, layout: layout),
-              let tile = geometry.elements[index].tile else { return }
+        guard let index = tileIndex(at: point, geometry: geometry, layout: layout) else { return }
+        activate(index: index, in: geometry)
+    }
+
+    private func activate(index: Int, in geometry: DockBarGeometry) {
+        guard let tile = geometry.elements[index].tile else { return }
         state.hover = nil
-        let anchor = anchor(forTileAt: index, in: geometry)
-        model.activate(tile, anchor: anchor)
+        model.activate(tile, anchor: anchor(forTileAt: index, in: geometry))
         switch tile.kind {
         case .folder, .stack: state.openTileID = isPopoverOpen() ? tile.id : nil
         default: break
         }
+    }
+
+    private func activate(tileID: String) {
+        let geometry = geometry
+        guard let index = geometry.elements.firstIndex(where: { $0.id == tileID }) else { return }
+        endKeyboardFocus()
+        activate(index: index, in: geometry)
+    }
+
+    // MARK: Keyboard
+
+    /// ⌃⌥D: the dock takes keyboard focus (sliding in if hidden) with the first tile selected.
+    func focusWithKeyboard() {
+        guard let panel = panel as? DockPanel else { NSSound.beep(); return }
+        leftAt = nil
+        setRevealed(true, animated: true)
+        panel.acceptsKeyFocus = true
+        panel.ignoresMouseEvents = false
+        panel.makeKeyAndOrderFront(nil)
+        state.hover = nil
+        focus(DockKeyboard.move(from: nil, by: 1, in: model.elements))
+    }
+
+    func endKeyboardFocus() {
+        guard state.focusedIndex != nil || (panel as? DockPanel)?.acceptsKeyFocus == true else { return }
+        state.focusedIndex = nil
+        if let panel = panel as? DockPanel {
+            panel.acceptsKeyFocus = false
+            if panel.isKeyWindow { panel.resignKey() }
+        }
+        tick()
+    }
+
+    private func focus(_ index: Int?) {
+        guard let index, let tile = model.elements[index].tile else { return }
+        state.focusedIndex = index
+        // VoiceOver users hear where focus went without needing to find the panel.
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: tile.title + (tile.running ? ", running" : ""),
+                                        .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
+
+    /// Arrows or Tab move, a letter jumps, Return/Space opens, ⇧F10 or ⌃Return shows the menu, Esc leaves.
+    private func handleKey(_ event: NSEvent) -> Bool {
+        guard let index = state.focusedIndex else { return false }
+        let elements = model.elements
+        guard elements.indices.contains(index) else { endKeyboardFocus(); return true }
+        let flags = event.modifierFlags
+        let isReturn = event.keyCode == 36 || event.keyCode == 76
+        if isReturn && flags.contains(.control) {                                        // ⌃Return
+            showMenu(forTileAt: index)
+            return true
+        }
+        switch event.keyCode {
+        case 123, 126: focus(DockKeyboard.move(from: index, by: -1, in: elements))      // ← ↑
+        case 124, 125: focus(DockKeyboard.move(from: index, by: 1, in: elements))       // → ↓
+        case 48: focus(DockKeyboard.move(from: index, by: flags.contains(.shift) ? -1 : 1, in: elements)) // Tab
+        case 53: endKeyboardFocus()                                                      // Esc
+        case 109 where flags.contains(.shift): showMenu(forTileAt: index)                // ⇧F10
+        case 36, 76, 49: activate(tileID: elements[index].id)                            // Return, Space
+        default:
+            guard flags.isDisjoint(with: [.command, .control, .option]),
+                  let letter = event.charactersIgnoringModifiers?.first, letter.isLetter || letter.isNumber
+            else { return false }
+            if let next = DockKeyboard.jump(to: letter, after: index, in: elements) { focus(next) } else { NSSound.beep() }
+        }
+        return true
+    }
+
+    private func showMenu(forTileID id: String) {
+        guard let index = model.elements.firstIndex(where: { $0.id == id }) else { return }
+        showMenu(forTileAt: index)
+    }
+
+    /// The tile's right-click menu, opened beside the tile (for the keyboard and VoiceOver).
+    private func showMenu(forTileAt index: Int) {
+        guard let panel, let view = eventView else { return }
+        let geometry = geometry
+        let screenPoint = anchor(forTileAt: index, in: geometry).point
+        let windowPoint = panel.convertPoint(fromScreen: screenPoint)
+        let menu = model.menu(for: geometry.elements[index].tile)
+        menuOpen = true
+        menu.popUp(positioning: nil, at: view.convert(windowPoint, from: nil), in: view)
+        menuOpen = false
+        tick()
     }
 
     /// Centre of a tile at rest, in screen coordinates, so its popover lines up with the icon and grows out of it.
@@ -427,7 +519,7 @@ final class DockBarController {
 
         guard prefs.autoHide else { return }
         if revealed {
-            let busy = inBar || isPopoverOpen() || menuOpen || dragging
+            let busy = inBar || isPopoverOpen() || menuOpen || dragging || state.focusedIndex != nil
             if busy {
                 leftAt = nil
                 hideTimer?.invalidate()
@@ -565,5 +657,25 @@ private final class DockEventView: NSView {
         controller.dragging = false
         defer { controller.tick() }
         return controller.performDrop(dragged(sender).urls, at: convert(sender.draggingLocation, from: nil))
+    }
+}
+
+/// The dock's window. It never takes keyboard focus except in keyboard mode (⌃⌥D), and it
+/// handles keys itself there, so the app you were using stays active.
+final class DockPanel: NSPanel {
+    var acceptsKeyFocus = false
+    var keyHandler: ((NSEvent) -> Bool)?
+    var onResignKey: (() -> Void)?
+
+    override var canBecomeKey: Bool { acceptsKeyFocus }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, keyHandler?(event) == true { return }
+        super.sendEvent(event)
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        onResignKey?()
     }
 }
