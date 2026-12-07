@@ -124,3 +124,34 @@ extension DockBarGeometry {
         return result
     }
 }
+
+extension DockBarGeometry {
+    /// The elements with `tiles` inserted into their section at the slot nearest `along` (where a
+    /// drop would put them). A tile already in the dock moves rather than appearing twice. Finder
+    /// stays first and the Trash last.
+    func inserting(_ tiles: [DockTile], at along: CGFloat) -> [DockElement] {
+        guard let section = tiles.first?.section else { return elements }
+        let ids = Set(tiles.map(\.id))
+        let slots = elements.indices.filter { index in
+            guard let tile = elements[index].tile else { return false }
+            return tile.section == section && tile.canMove && !ids.contains(tile.id)
+        }
+        let insertAt: Int
+        if let next = slots.first(where: { restCenters[$0] > along }) {
+            insertAt = next
+        } else if let last = slots.last {
+            insertAt = last + 1
+        } else if section == .main {
+            insertAt = (elements.firstIndex { $0.tile?.kind == .finder } ?? -1) + 1
+        } else {
+            insertAt = elements.firstIndex { $0.tile?.kind == .trash } ?? elements.count
+        }
+        var result: [DockElement] = []
+        for (index, element) in elements.enumerated() {
+            if index == insertAt { result += tiles.map(DockElement.tile) }
+            if !ids.contains(element.id) { result.append(element) }
+        }
+        if insertAt >= elements.count { result += tiles.map(DockElement.tile) }
+        return result
+    }
+}
