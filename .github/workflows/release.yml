@@ -124,7 +124,7 @@ jobs:
           if [ "$SIGNED" = "true" ]; then
             NOTE="Signed with Developer ID and notarized by Apple."
           else
-            NOTE="This build isn't notarized. The first time, right-click PocketDock.app and choose Open, or run: xattr -dr com.apple.quarantine /Applications/PocketDock.app"
+            NOTE="This build isn't notarized, so macOS blocks the first launch. Install with Homebrew (brew tap ReVax-2007/pocketdock && brew install --cask pocketdock) or download the zip, then see https://github.com/ReVax-2007/PocketDock#opening-it-the-first-time"
           fi
           gh release create "$GITHUB_REF_NAME" "$ZIP" "$ZIP.sha256" \
             --title "PocketDock $VERSION" --notes "$NOTE" --generate-notes

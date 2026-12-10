@@ -17,6 +17,8 @@ PocketDock is a menu bar app for macOS 14 Sonoma and later, written in Swift and
 - [What it does](#what-it-does)
 - [Requirements](#requirements)
 - [Installing](#installing)
+  - [Homebrew](#option-1-homebrew)
+  - [Opening it the first time](#opening-it-the-first-time)
 - [First run](#first-run)
 - [The ideas behind it](#the-ideas-behind-it)
 - [Using PocketDock](#using-pocketdock)
@@ -52,6 +54,8 @@ PocketDock is a menu bar app for macOS 14 Sonoma and later, written in Swift and
   - [Making a release](#making-a-release)
   - [Signing and notarization](#signing-and-notarization)
   - [Contributing changes](#contributing-changes)
+  - [Updating the Homebrew cask](#updating-the-homebrew-cask)
+- [License](#license)
 
 ---
 
@@ -102,6 +106,8 @@ PocketDock is a menu bar app for macOS 14 Sonoma and later, written in Swift and
 ## Requirements
 
 - **macOS 14 Sonoma or later.**
+- **Apple silicon** for Homebrew and the downloadable releases. On an Intel Mac, build it from
+  source.
 - **To use it:** nothing else. PocketDock needs no special permissions (no Accessibility or Screen
   Recording access).
 - **To build it from source:** a Swift 6 toolchain, from Xcode 16 or later or the Xcode Command Line
@@ -112,23 +118,42 @@ PocketDock is a menu bar app for macOS 14 Sonoma and later, written in Swift and
 
 ## Installing
 
-### Option 1: download a release
+### Option 1: Homebrew
 
-1. Open the repository's **Releases** page on GitHub and download `PocketDock-<version>.zip`.
+```bash
+brew tap ReVax-2007/pocketdock
+brew install --cask pocketdock
+```
+
+The first time you tap it, Homebrew 7 asks you to trust the tap:
+
+```bash
+brew trust revax-2007/pocketdock
+```
+
+Homebrew checks the download against the checksum in the cask and installs **PocketDock.app** in
+`/Applications`. Then [open it the first time](#opening-it-the-first-time).
+
+To update later:
+
+```bash
+brew upgrade --cask pocketdock
+```
+
+The tap lives at [ReVax-2007/homebrew-pocketdock](https://github.com/ReVax-2007/homebrew-pocketdock).
+
+### Option 2: download a release
+
+1. Open the [Releases](https://github.com/ReVax-2007/PocketDock/releases) page and download
+   `PocketDock-<version>.zip`.
 2. Optionally, check the download against the `.sha256` file next to it:
    ```bash
-   shasum -a 256 -c PocketDock-1.0.0.zip.sha256
+   shasum -a 256 -c PocketDock-1.1.0.zip.sha256
    ```
 3. Unzip it and move **PocketDock.app** to your **Applications** folder.
-4. Open it the first time with **right-click › Open**, then click **Open**.
+4. [Open it the first time](#opening-it-the-first-time).
 
-   Releases aren't signed with an Apple Developer ID or notarized, so a plain double-click is
-   blocked the first time. Right-click › Open is only needed once. Alternatively, from Terminal:
-   ```bash
-   xattr -dr com.apple.quarantine /Applications/PocketDock.app
-   ```
-
-### Option 2: build and install from source
+### Option 3: build and install from source
 
 ```bash
 git clone https://github.com/ReVax-2007/PocketDock.git
@@ -142,6 +167,27 @@ to install the latest code.
 
 > **Install to `/Applications`.** Spotlight ranks apps there first (so ⌘Space finds PocketDock), and
 > Launch at Login only works for apps in `/Applications`.
+
+A copy you build yourself opens straight away; the steps below are only for downloaded copies.
+
+### Opening it the first time
+
+Releases aren't signed with an Apple Developer ID or notarized by Apple, so macOS blocks the first
+launch of a downloaded copy, whether it came from Homebrew or the zip. You only do this once:
+
+- **macOS 15 Sequoia and later:** open PocketDock. When macOS says it can't verify it, click
+  **Done**. Then open **System Settings › Privacy & Security**, scroll down to **Security**, click
+  **Open Anyway** next to PocketDock and confirm.
+- **macOS 14 Sonoma:** right-click **PocketDock.app** › **Open**, then click **Open**.
+
+Or remove the download's quarantine flag from Terminal, which skips the prompt. Only do this for
+software you trust, since it turns off that check for this app:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/PocketDock.app
+```
+
+Homebrew's old `--no-quarantine` option no longer exists, so use one of the ways above.
 
 ---
 
@@ -600,9 +646,15 @@ Dock. If PocketDock won't start, run this to bring the Dock back right away:
 defaults delete com.apple.dock autohide-delay; killall Dock
 ```
 
-**macOS says PocketDock "can't be opened" or is "damaged".**
-Releases aren't notarized. Right-click the app › Open once, or run
-`xattr -dr com.apple.quarantine /Applications/PocketDock.app`.
+**macOS says PocketDock "can't be opened", "can't be verified" or is "damaged".**
+Releases aren't notarized. See [Opening it the first time](#opening-it-the-first-time).
+
+**Homebrew says "Refusing to load cask … from untrusted tap".**
+Run `brew trust revax-2007/pocketdock`, then install again.
+
+**Homebrew says "It seems there is already an App at '/Applications/PocketDock.app'".**
+You installed it another way before. Quit PocketDock, then run
+`brew install --cask --force pocketdock`.
 
 **⌘Space doesn't find PocketDock.**
 Make sure it's in `/Applications` (run `scripts/install.sh` when building from source).
@@ -645,6 +697,8 @@ entry count, and only the first 60 in a folder are checked.
 
 ## Uninstalling
 
+Whichever way you installed it, do steps 1–3 first, while PocketDock is still running.
+
 1. If PocketDock's dock is on, turn off **Use PocketDock as Dock** so the macOS Dock comes back.
 2. Untick **Launch at Login**.
 3. Remove PocketDock's folders from the Dock (drag them out, or **Remove from Dock** in the editor).
@@ -657,6 +711,15 @@ entry count, and only the first 60 in a folder are checked.
    defaults delete com.pocketdock.app
    ```
 
+**If you installed it with Homebrew,** replace steps 4 and 5 with one of these:
+
+```bash
+brew uninstall --cask pocketdock          # removes the app, keeps your folders
+brew uninstall --cask --zap pocketdock    # also deletes your folders and settings
+```
+
+Either one quits PocketDock first, which brings the macOS Dock back if PocketDock's dock was on.
+
 ---
 
 ## Limitations
@@ -666,7 +729,9 @@ entry count, and only the first 60 in a folder are checked.
 - **Windows can extend under PocketDock's dock** when auto-hide is off: unlike the macOS Dock, it
   can't reserve screen space.
 - **Dragging onto a hidden dock** may not slide it out; reveal it first, then drag.
-- **Unsigned releases:** the first launch needs right-click › Open (see [Signing and notarization](#signing-and-notarization)).
+- **Unsigned releases:** the first launch of a downloaded copy needs one extra step (see
+  [Opening it the first time](#opening-it-the-first-time)).
+- **Apple silicon only** for Homebrew and releases: Intel Macs need to build from source.
 - **No auto-update:** install new versions by hand.
 
 ---
@@ -801,12 +866,15 @@ The **Release** workflow:
 4. Signs and notarizes it, if Developer ID secrets are set.
 5. Zips it with a SHA-256 checksum and publishes a GitHub Release with generated notes.
 
+Then [update the Homebrew cask](#updating-the-homebrew-cask) so `brew upgrade` picks it up.
+
 Pull requests that change the release pipeline get a dry run: the same build, uploaded as a workflow
 artifact, with nothing published.
 
 ### Signing and notarization
 
-Releases are ad-hoc signed by default, which is why the first launch needs right-click › Open. To
+Releases are ad-hoc signed by default, which is why the first launch needs
+[an extra step](#opening-it-the-first-time). To
 sign with a Developer ID and notarize (this needs a paid Apple Developer Program membership):
 
 **In GitHub Actions**, add these repository secrets:
@@ -835,4 +903,24 @@ DEVELOPER_ID="Developer ID Application: Your Name (TEAMID)" NOTARY_PROFILE=pocke
 4. Push the branch and open a pull request. It can merge once the **test** check passes.
 5. To ship it, [make a release](#making-a-release).
 
-This repository has no license file yet, so all rights are reserved by the author.
+### Updating the Homebrew cask
+
+The cask in [ReVax-2007/homebrew-pocketdock](https://github.com/ReVax-2007/homebrew-pocketdock)
+tracks one version at a time. After a release is published:
+
+1. In `Casks/pocketdock.rb`, set `version` to the new version and `sha256` to the checksum from the
+   release's `PocketDock-<version>.zip.sha256`.
+2. Check it: `brew audit --cask --online revax-2007/pocketdock/pocketdock`.
+3. Try it without touching `/Applications`:
+   `brew install --cask --appdir=/tmp/pocketdock-test revax-2007/pocketdock/pocketdock`, then
+   `brew uninstall --cask pocketdock`.
+4. Commit and push it to the tap.
+
+---
+
+## License
+
+PocketDock is source-available, not open source. You may use it for any purpose, study the code and
+change it for yourself, and contribute changes back through pull requests. You may not sell it or
+redistribute it, original or modified; link people to this repository instead. See
+[LICENSE](LICENSE) for the full terms.
